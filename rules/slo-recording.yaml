@@ -1,0 +1,70 @@
+# SLI recording rules. Pre-computing error ratios over each window keeps alert queries cheap.
+# SLI: share of requests that did not return 5xx. Latency SLI: share of requests faster than 300ms.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: slo-recording
+  namespace: monitoring
+spec:
+  groups:
+    - name: sli-availability
+      interval: 30s
+      rules:
+        - record: service:sli_error_ratio:rate5m
+          expr: |
+            sum by (service) (rate(http_requests_total{code=~"5.."}[5m]))
+            /
+            sum by (service) (rate(http_requests_total[5m]))
+        - record: service:sli_error_ratio:rate30m
+          expr: |
+            sum by (service) (rate(http_requests_total{code=~"5.."}[30m]))
+            /
+            sum by (service) (rate(http_requests_total[30m]))
+        - record: service:sli_error_ratio:rate1h
+          expr: |
+            sum by (service) (rate(http_requests_total{code=~"5.."}[1h]))
+            /
+            sum by (service) (rate(http_requests_total[1h]))
+        - record: service:sli_error_ratio:rate2h
+          expr: |
+            sum by (service) (rate(http_requests_total{code=~"5.."}[2h]))
+            /
+            sum by (service) (rate(http_requests_total[2h]))
+        - record: service:sli_error_ratio:rate6h
+          expr: |
+            sum by (service) (rate(http_requests_total{code=~"5.."}[6h]))
+            /
+            sum by (service) (rate(http_requests_total[6h]))
+        - record: service:sli_error_ratio:rate1d
+          expr: |
+            sum by (service) (rate(http_requests_total{code=~"5.."}[1d]))
+            /
+            sum by (service) (rate(http_requests_total[1d]))
+        - record: service:sli_error_ratio:rate3d
+          expr: |
+            sum by (service) (rate(http_requests_total{code=~"5.."}[3d]))
+            /
+            sum by (service) (rate(http_requests_total[3d]))
+    - name: sli-latency
+      interval: 30s
+      rules:
+        - record: service:sli_latency_good_ratio:rate5m
+          expr: |
+            sum by (service) (rate(http_request_duration_seconds_bucket{le="0.3"}[5m]))
+            /
+            sum by (service) (rate(http_request_duration_seconds_count[5m]))
+        - record: service:latency_p95:5m
+          expr: histogram_quantile(0.95, sum by (service, le) (rate(http_request_duration_seconds_bucket[5m])))
+        - record: service:latency_p99:5m
+          expr: histogram_quantile(0.99, sum by (service, le) (rate(http_request_duration_seconds_bucket[5m])))
+    - name: slo-budget
+      interval: 1m
+      rules:
+        # 30-day error budget remaining for a 99.9% SLO (1.0 = untouched, 0 = spent)
+        - record: service:error_budget_remaining:30d
+          expr: |
+            1 - (
+              (sum by (service) (increase(http_requests_total{code=~"5.."}[30d]))
+               / sum by (service) (increase(http_requests_total[30d])))
+              / 0.001
+            )

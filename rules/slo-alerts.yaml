@@ -1,0 +1,56 @@
+# Multi-window, multi-burn-rate alerts for a 99.9% availability SLO (error budget = 0.1%).
+# Burn rate 14.4 over 1h uses 2% of a 30-day budget; 6 over 6h uses 5%; 1 over 3d uses 10%.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: slo-alerts
+  namespace: monitoring
+spec:
+  groups:
+    - name: slo-burn-rate
+      rules:
+        - alert: ErrorBudgetBurnFast
+          expr: |
+            service:sli_error_ratio:rate1h > (14.4 * 0.001)
+            and
+            service:sli_error_ratio:rate5m > (14.4 * 0.001)
+          for: 2m
+          labels:
+            severity: page
+          annotations:
+            summary: "{{ $labels.service }} is burning its error budget 14x too fast"
+            description: "Error ratio over 1h is {{ $value | humanizePercentage }}. At this rate the 30-day budget is gone in about 2 days."
+            runbook_url: https://github.com/atluri4uall/k8s-observability-stack/blob/main/runbooks/error-budget-burn.md
+            dashboard_url: /d/slo-overview?var-service={{ $labels.service }}
+        - alert: ErrorBudgetBurnMedium
+          expr: |
+            service:sli_error_ratio:rate6h > (6 * 0.001)
+            and
+            service:sli_error_ratio:rate30m > (6 * 0.001)
+          for: 15m
+          labels:
+            severity: page
+          annotations:
+            summary: "{{ $labels.service }} is burning its error budget 6x too fast"
+            description: "Error ratio over 6h is {{ $value | humanizePercentage }}."
+            runbook_url: https://github.com/atluri4uall/k8s-observability-stack/blob/main/runbooks/error-budget-burn.md
+        - alert: ErrorBudgetBurnSlow
+          expr: |
+            service:sli_error_ratio:rate3d > 0.001
+            and
+            service:sli_error_ratio:rate6h > 0.001
+          for: 1h
+          labels:
+            severity: ticket
+          annotations:
+            summary: "{{ $labels.service }} is slowly using up its error budget"
+            description: "Error ratio over 3 days is above the SLO. Not urgent, but it needs a fix this sprint."
+            runbook_url: https://github.com/atluri4uall/k8s-observability-stack/blob/main/runbooks/error-budget-burn.md
+        - alert: LatencySLOBreach
+          expr: service:sli_latency_good_ratio:rate5m < 0.95
+          for: 10m
+          labels:
+            severity: ticket
+          annotations:
+            summary: "{{ $labels.service }}: fewer than 95% of requests are under 300ms"
+            runbook_url: https://github.com/atluri4uall/k8s-observability-stack/blob/main/runbooks/latency.md

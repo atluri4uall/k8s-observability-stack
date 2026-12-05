@@ -1,0 +1,77 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: demo
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo
+  namespace: demo
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: demo }
+  template:
+    metadata:
+      labels: { app: demo }
+    spec:
+      containers:
+        - name: demo
+          image: demo-app:local
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: ERROR_RATE, value: "0.001" }
+          ports:
+            - { name: http, containerPort: 8080 }
+            - { name: metrics, containerPort: 9100 }
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 128Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: demo
+  namespace: demo
+  labels: { app: demo }
+spec:
+  selector: { app: demo }
+  ports:
+    - { name: http, port: 80, targetPort: http }
+    - { name: metrics, port: 9100, targetPort: metrics }
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: demo
+  namespace: demo
+spec:
+  selector:
+    matchLabels: { app: demo }
+  endpoints:
+    - port: metrics
+      interval: 15s
+---
+# Steady background traffic so the SLIs have data
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: loadgen
+  namespace: demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: loadgen }
+  template:
+    metadata:
+      labels: { app: loadgen }
+    spec:
+      containers:
+        - name: loadgen
+          image: curlimages/curl:8.10.1
+          command: ["sh", "-c", "while true; do curl -s -o /dev/null http://demo.demo.svc/; sleep 0.1; done"]
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }

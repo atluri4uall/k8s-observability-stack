@@ -1,0 +1,50 @@
+# DaemonSet mode: one collector per node tails container logs and receives OTLP from apps on that node.
+mode: daemonset
+image:
+  repository: otel/opentelemetry-collector-k8s
+presets:
+  logsCollection:
+    enabled: true
+  kubernetesAttributes:
+    enabled: true          # adds namespace, pod, deployment labels to every signal
+  kubeletMetrics:
+    enabled: true
+config:
+  processors:
+    memory_limiter:
+      check_interval: 1s
+      limit_percentage: 80
+      spike_limit_percentage: 25
+    batch: {}
+    # Drop noisy health-check spans before they cost storage
+    filter/healthchecks:
+      traces:
+        span:
+          - 'attributes["http.route"] == "/healthz"'
+          - 'attributes["http.route"] == "/readyz"'
+  exporters:
+    otlp/tempo:
+      endpoint: tempo.monitoring.svc:4317
+      tls:
+        insecure: true
+    otlphttp/loki:
+      endpoint: http://loki-gateway.monitoring.svc/otlp
+    prometheusremotewrite:
+      endpoint: http://kube-prometheus-stack-prometheus.monitoring.svc:9090/api/v1/write
+  service:
+    pipelines:
+      traces:
+        receivers: [otlp]
+        processors: [memory_limiter, k8sattributes, filter/healthchecks, batch]
+        exporters: [otlp/tempo]
+      logs:
+        receivers: [filelog, otlp]
+        processors: [memory_limiter, k8sattributes, batch]
+        exporters: [otlphttp/loki]
+      metrics:
+        receivers: [otlp, kubeletstats]
+        processors: [memory_limiter, k8sattributes, batch]
+        exporters: [prometheusremotewrite]
+resources:
+  requests: { cpu: 100m, memory: 256Mi }
+  limits: { memory: 512Mi }

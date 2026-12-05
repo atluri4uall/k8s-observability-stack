@@ -1,0 +1,82 @@
+prometheus:
+  prometheusSpec:
+    retention: 15d
+    # Pick up ServiceMonitors and PrometheusRules from every namespace, not only this release
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    enableRemoteWriteReceiver: true      # lets the OTel collector push metrics in
+    resources:
+      requests: { cpu: 200m, memory: 1Gi }
+      limits: { memory: 2Gi }
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 20Gi
+
+alertmanager:
+  config:
+    route:
+      receiver: default
+      group_by: [alertname, service, namespace]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+      routes:
+        - matchers: [severity="page"]
+          receiver: pager
+          repeat_interval: 1h
+        - matchers: [severity="ticket"]
+          receiver: tickets
+        - matchers: [alertname="Watchdog"]
+          receiver: "null"
+    inhibit_rules:
+      # A page for a service silences tickets for the same service
+      - source_matchers: [severity="page"]
+        target_matchers: [severity="ticket"]
+        equal: [service]
+      # Node down silences pod alerts on that node
+      - source_matchers: [alertname="NodeNotReady"]
+        target_matchers: [alertname=~"Pod.*"]
+        equal: [node]
+    receivers:
+      - name: "null"
+      - name: default
+      - name: pager          # wire to PagerDuty/Opsgenie: pagerduty_configs or opsgenie_configs
+      - name: tickets        # wire to Slack or a ticketing webhook
+      # Optional: send pages to the AI triage service as well
+      # - name: pager
+      #   webhook_configs:
+      #     - url: http://alert-triage.monitoring.svc:8080/alertmanager
+
+grafana:
+  defaultDashboardsTimezone: browser
+  sidecar:
+    dashboards:
+      enabled: true
+      searchNamespace: ALL
+  additionalDataSources:
+    - name: Loki
+      type: loki
+      uid: loki
+      url: http://loki-gateway.monitoring.svc
+      jsonData:
+        derivedFields:
+          # Click a trace_id in a log line to jump straight to the trace in Tempo
+          - name: trace_id
+            matcherRegex: '"trace_id":"(\w+)"'
+            url: "$${__value.raw}"
+            datasourceUid: tempo
+    - name: Tempo
+      type: tempo
+      uid: tempo
+      url: http://tempo.monitoring.svc:3100
+      jsonData:
+        tracesToLogsV2:
+          datasourceUid: loki
+          filterByTraceID: true
+        serviceMap:
+          datasourceUid: prometheus
